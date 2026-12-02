@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="nb">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bussene i Bergen</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: full-height map with a docked panel (left on desktop, bottom sheet on phone). */
+:root {
+  --bg: #f3f5f4;
+  --panel: #ffffff;
+  --fg: #17211d;
+  --muted: #5d6b65;
+  --line: #d9e0dc;
+  --accent: #1f7a4d;          /* Skyss-ish green, used sparingly */
+  --late: #b4431f;
+  --early: #2b5fa6;
+  --l12: #c2410c;
+  --l19: #7c3aed;
+  --l26: #0e7490;
+  --l27: #be185d;
+  --other: #7d8a84;
+  --display: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+  --body: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101513; --panel: #171e1b; --fg: #e6ece9; --muted: #95a39c; --line: #2a3430;
+    --accent: #4cc28a; --late: #f08a62; --early: #7fa8e6;
+    --l12: #fb923c; --l19: #a78bfa; --l26: #22b8cf; --l27: #f472b6; --other: #6b7872;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 var(--body); display: grid; grid-template-columns: 340px 1fr; }
+#panel { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; z-index: 2;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: 16px; padding-block: 16px; gap: 14px; }
+#map { min-height: 0; height: 100%; }
+h1 { font: 700 26px/1.1 var(--display); margin: 0; letter-spacing: .01em; text-wrap: balance; }
+.sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.status { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--other); flex: none; }
+.dot.ok { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.dot.err { background: var(--late); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font: 700 16px/1 var(--display); border: 2px solid var(--c); color: var(--c); background: transparent; border-radius: 6px; padding: 6px 10px; cursor: pointer; min-width: 44px; }
+.chip[aria-pressed="true"] { background: var(--c); color: #fff; }
+.chip:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.chip small { font: 500 11px var(--body); margin-left: 4px; opacity: .85; }
+label.toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.section-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+#list { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; flex: 1; display: flex; flex-direction: column; }
+#list li { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; padding: 9px 4px; border-top: 1px solid var(--line); cursor: pointer; }
+#list li:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.badge { font: 700 17px/1 var(--display); color: #fff; background: var(--c); border-radius: 6px; padding: 6px 0; text-align: center; }
+.dest { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.delay { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.delay.late { color: var(--late); } .delay.early { color: var(--early); } .delay.ok { color: var(--accent); }
+.empty { color: var(--muted); font-size: 13px; padding: 12px 4px; border-top: 1px solid var(--line); }
+.foot { font-size: 11px; color: var(--muted); }
+.foot a { color: inherit; }
+
+/* Map markers */
+.bus { position: relative; width: 34px; height: 34px; }
+.bus .b { position: absolute; inset: 4px; border-radius: 50%; background: var(--c); color: #fff; display: grid; place-items: center;
+  font: 700 13px/1 var(--display); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.bus .arrow { position: absolute; inset: 0; transform: rotate(var(--r)); }
+.bus .arrow::before { content: ""; position: absolute; left: 50%; top: -3px; transform: translateX(-50%);
+  border: 6px solid transparent; border-bottom: 8px solid var(--c); border-top: 0; }
+.bus.minor { width: 22px; height: 22px; opacity: .8; }
+.bus.minor .b { inset: 2px; font-size: 10px; border-width: 1px; }
+.bus.minor .arrow::before { border-width: 0 4px 5px; top: -2px; }
+.bus.stale { opacity: .45; }
+.leaflet-popup-content { font: 13px/1.45 var(--body); }
+.leaflet-popup-content b { font-family: var(--display); font-size: 16px; }
+
+@media (max-width: 720px) {
+  body { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+  #map { grid-row: 1; }
+  #panel { grid-row: 2; border-right: 0; border-top: 1px solid var(--line); max-height: 46vh;
+    padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)); gap: 10px; }
+  h1 { font-size: 22px; }
+}
+@media (prefers-reduced-motion: no-preference) { .leaflet-marker-icon { transition: transform .9s linear; } .leaflet-zoom-anim .leaflet-marker-icon { transition: none; } }
+</style>
+</head>
+<body>
+<aside id="panel">
+  <div>
+    <h1>Bussene i Bergen</h1>
+    <div class="sub">Sanntidsposisjon for Skyss-bussene</div>
+  </div>
+  <div class="status" aria-live="polite"><span class="dot" id="dot"></span><span id="status">Henter posisjoner …</span></div>
+  <div>
+    <div class="section-label">Mine linjer</div>
+    <div class="chips" id="chips" style="margin-top:6px"></div>
+  </div>
+  <label class="toggle"><input type="checkbox" id="showAll"> Vis alle andre busser også (grå)</label>
+  <div class="section-label" id="listLabel">På veien nå</div>
+  <ul id="list"></ul>
+  <div class="foot">Data: <a href="https://developer.entur.org/" target="_blank" rel="noopener">Entur</a> (Skyss) · Kart: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>. Oppdateres hvert 10. sekund.</div>
+</aside>
+<div id="map" role="region" aria-label="Kart over Bergen med busser"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const FAVORITES = ["12", "19", "26", "27"];
+const ENDPOINT = "https://api.entur.io/realtime/v2/vehicles/graphql";
+const CLIENT_NAME = "privat-bergen-bussmap";
+const POLL_MS = 10000;
+const STALE_MS = 3 * 60 * 1000;
+const QUERY = `{ vehicles(codespaceId: "SKY") {
+  vehicleId destinationName bearing delay lastUpdated
+  line { lineRef publicCode lineName }
+  location { latitude longitude }
+} }`;
+
+const colorFor = code => FAVORITES.includes(code) ? `var(--l${code})` : "var(--other)";
+
+let active = new Set(FAVORITES);
+try { const s = JSON.parse(localStorage.getItem("bb.active")); if (Array.isArray(s)) active = new Set(s.filter(c => FAVORITES.includes(c))); } catch {}
+let showAll = false;
+try { showAll = localStorage.getItem("bb.all") === "1"; } catch {}
+const showAllEl = document.getElementById("showAll");
+showAllEl.checked = showAll;
+
+const map = L.map("map", { zoomControl: true }).setView([60.375, 5.33], 12);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "© OpenStreetMap"
+}).addTo(map);
+
+const markers = new Map();     // vehicleId -> marker
+let vehicles = [];
+let fitted = false;
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function delayInfo(sec) {
+  if (sec == null || isNaN(sec)) return { text: "", cls: "" };
+  const m = Math.round(sec / 60);
+  if (m >= 2) return { text: `${m} min forsinket`, cls: "late" };
+  if (m <= -2) return { text: `${-m} min tidlig`, cls: "early" };
+  return { text: "I rute", cls: "ok" };
+}
+function ago(ts) {
+  const s = Math.max(0, Math.round((Date.now() - new Date(ts)) / 1000));
+  return s < 60 ? `${s} s siden` : `${Math.round(s / 60)} min siden`;
+}
+
+function renderChips() {
+  const el = document.getElementById("chips");
+  el.textContent = "";
+  for (const code of FAVORITES) {
+    const n = vehicles.filter(v => v.line?.publicCode === code).length;
+    const b = document.createElement("button");
+    b.className = "chip"; b.id = "chip-" + code;
+    b.style.setProperty("--c", colorFor(code));
+    b.setAttribute("aria-pressed", active.has(code));
+    b.innerHTML = `${code}<small>${n} ${n === 1 ? "buss" : "busser"}</small>`;
+    b.onclick = () => {
+      active.has(code) ? active.delete(code) : active.add(code);
+      try { localStorage.setItem("bb.active", JSON.stringify([...active])); } catch {}
+      render();
+    };
+    el.appendChild(b);
+  }
+}
+
+function iconFor(v, fav, stale) {
+  const code = v.line?.publicCode ?? "?";
+  const hasBearing = typeof v.bearing === "number" && !isNaN(v.bearing);
+  const size = fav ? 34 : 22;
+  return L.divIcon({
+    className: "",
+    iconSize: [size, size], iconAnchor: [size / 2, size / 2], popupAnchor: [0, -size / 2],
+    html: `<div class="bus ${fav ? "" : "minor"} ${stale ? "stale" : ""}" style="--c:${colorFor(code)};--r:${hasBearing ? v.bearing : 0}deg">
+      ${hasBearing ? '<div class="arrow"></div>' : ""}<div class="b">${esc(code)}</div></div>`
+  });
+}
+
+function popupFor(v) {
+  const d = delayInfo(v.delay);
+  return `<b>${esc(v.line?.publicCode)}</b> mot ${esc(v.destinationName || "ukjent")}<br>
+    ${d.text ? esc(d.text) + "<br>" : ""}<span style="color:var(--muted)">Oppdatert ${esc(ago(v.lastUpdated))}</span>`;
+}
+
+function render() {
+  renderChips();
+  const now = Date.now();
+  const seen = new Set();
+  for (const v of vehicles) {
+    const code = v.line?.publicCode;
+    const lat = v.location?.latitude, lon = v.location?.longitude;
+    if (lat == null || lon == null) continue;
+    const isFav = FAVORITES.includes(code);
+    const visible = isFav ? active.has(code) : showAll;
+    if (!visible) continue;
+    const stale = now - new Date(v.lastUpdated) > STALE_MS;
+    const key = v.vehicleId + "|" + code;
+    seen.add(key);
+    let m = markers.get(key);
+    if (!m) {
+      m = L.marker([lat, lon], { icon: iconFor(v, isFav, stale), zIndexOffset: isFav ? 1000 : 0, keyboard: isFav }).addTo(map);
+      markers.set(key, m);
+    } else {
+      m.setLatLng([lat, lon]);
+      m.setIcon(iconFor(v, isFav, stale));
+    }
+    m.bindPopup(popupFor(v));
+    m._bbVehicle = v;
+  }
+  for (const [key, m] of markers) if (!seen.has(key)) { map.removeLayer(m); markers.delete(key); }
+
+  // Side list: favourite lines only
+  const list = document.getElementById("list");
+  list.textContent = "";
+  const favs = vehicles
+    .filter(v => FAVORITES.includes(v.line?.publicCode) && active.has(v.line.publicCode) && v.location)
+    .sort((a, b) => Number(a.line.publicCode) - Number(b.line.publicCode) || String(a.destinationName).localeCompare(b.destinationName, "nb"));
+  document.getElementById("listLabel").textContent = `På veien nå · ${favs.length}`;
+  if (!favs.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = active.size ? "Ingen av de valgte bussene kjører akkurat nå." : "Velg en linje over for å se bussene.";
+    list.appendChild(li);
+  }
+  for (const v of favs) {
+    const d = delayInfo(v.delay);
+    const li = document.createElement("li");
+    li.tabIndex = 0;
+    li.innerHTML = `<div class="badge" style="--c:${colorFor(v.line.publicCode)}">${esc(v.line.publicCode)}</div>
+      <div style="min-width:0"><div class="dest">${esc(v.destinationName || "Ukjent destinasjon")}</div><div class="meta">${esc(ago(v.lastUpdated))}</div></div>
+      <div class="delay ${d.cls}">${esc(d.text)}</div>`;
+    const go = () => {
+      const m = markers.get(v.vehicleId + "|" + v.line.publicCode);
+      map.setView([v.location.latitude, v.location.longitude], Math.max(map.getZoom(), 15));
+      m?.openPopup();
+      if (window.matchMedia("(max-width: 720px)").matches) document.getElementById("map").scrollIntoView();
+    };
+    li.onclick = go;
+    li.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } };
+    list.appendChild(li);
+  }
+
+  if (!fitted && favs.length) {
+    fitted = true;
+    map.fitBounds(L.latLngBounds(favs.map(v => [v.location.latitude, v.location.longitude])).pad(0.15), { maxZoom: 14 });
+  }
+}
+
+function setStatus(text, state) {
+  document.getElementById("status").textContent = text;
+  document.getElementById("dot").className = "dot " + (state || "");
+}
+
+let inflight = false;
+async function poll() {
+  if (inflight || document.hidden) return;
+  inflight = true;
+  try {
+    const res = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "ET-Client-Name": CLIENT_NAME },
+      body: JSON.stringify({ query: QUERY })
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const json = await res.json();
+    if (json.errors?.length) throw new Error(json.errors[0].message);
+    vehicles = json.data?.vehicles ?? [];
+    render();
+    setStatus(`Oppdatert ${new Date().toLocaleTimeString("nb-NO")} · ${vehicles.length} busser i trafikk`, "ok");
+  } catch (e) {
+    setStatus(`Fikk ikke hentet posisjoner (${e.message}). Prøver igjen om litt.`, "err");
+  } finally {
+    inflight = false;
+  }
+}
+
+showAllEl.onchange = () => {
+  showAll = showAllEl.checked;
+  try { localStorage.setItem("bb.all", showAll ? "1" : "0"); } catch {}
+  render();
+};
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+renderChips();
+poll();
+setInterval(poll, POLL_MS);
+</script>
+</body>
+</html>
