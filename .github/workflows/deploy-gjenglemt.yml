@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'gjenglemt/**'
+      - 'bergen-buss/**'
       - '.github/workflows/deploy-gjenglemt.yml'
   workflow_dispatch:
 
@@ -30,6 +31,9 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run build
+      - name: Add bergen-buss under /bergen-buss/
+        working-directory: .
+        run: mkdir -p gjenglemt/dist/bergen-buss && cp bergen-buss/index.html gjenglemt/dist/bergen-buss/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
