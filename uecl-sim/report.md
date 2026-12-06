@@ -100,15 +100,15 @@ Ensemble; scorelinjer vektet etter sannsynlighet. Sannsynlighet for utfallet fra
 
 Brann taper begge kamper (0 poeng, 7 poeng totalt). Raden for samlet målforskjell -4 er svaret på eksempelet i spørsmålet.
 
-**95 % Monte Carlo-intervall:** for hver modell er verdien et vektet snitt over scorelinjer, `Σ w_i·p_i / Σ w`, der hver rute har binomial varians `p_i(1−p_i)/n` med n = 10,000. Varians for modellens snitt: `Σ (w_i/Σw)² · p_i(1−p_i)/n`. Ensemblet er snittet over M modeller som antas uavhengige: `Var = (1/M²) · Σ_modeller Var_m`, M = 8. Intervall = verdi ± 1,96·√Var, avgrenset til [0, 1]. Intervallet viser bare **Monte Carlo-støy**, ikke modellusikkerhet; spennet min–maks over modellene viser modellusikkerheten.
+**95 % Monte Carlo-intervall:** for hver modell er verdien et vektet snitt over scorelinjer, `Σ w_i·p_i / W` med `W = Σ w_i` over kategoriens ruter, der hver rute har binomial standardfeil `√(p_i(1−p_i)/n)` med n = 10,000. Alle ruter med samme (Brann–Braga-score) deler de samme n trekkene (de 25 Gent-scorelinjene gjenbruker trekkene), så ruter i samme gruppe g behandles som perfekt korrelerte: `SD_g = Σ_{i∈g} (w_i/W)·√(p_i(1−p_i)/n)`. Grupper er uavhengige: `Var_modell = Σ_g SD_g²`. Modellene bruker separate trekk og antas uavhengige: `Var_ensemble = (1/M²)·Σ_modeller Var_modell`, M = 8. Intervall = verdi ± 1,96·√Var_ensemble, avgrenset til [0, 1]. Dette er en konservativ øvre grense for **Monte Carlo-støy**, ikke modellusikkerhet; spennet min–maks over modellene viser den reelle modellusikkerheten.
 
 | Samlet MF | Topp 24 % (ensemble) | Min–maks over modeller | 95 % MC-intervall | Topp 16 % |
 |---|---|---|---|---|
-| -2 |  96.6 |  94.3– 97.6 |  96.5– 96.6 |   0.0 |
-| -3 |  92.4 |  87.2– 94.9 |  92.3– 92.4 |   0.0 |
+| -2 |  96.6 |  94.3– 97.6 |  96.5– 96.7 |   0.0 |
+| -3 |  92.4 |  87.2– 94.9 |  92.3– 92.5 |   0.0 |
 | **-4** | **85.2** | **75.2–90.2** | **85.1–85.3** | **0.0** ◀ -4 |
 | -5 |  75.2 |  60.1– 82.7 |  75.1– 75.3 |   0.0 |
-| -6 |  70.0 |  53.1– 78.8 |  69.9– 70.1 |   0.0 |
+| -6 |  70.0 |  53.1– 78.8 |  69.8– 70.1 |   0.0 |
 | -7 |  67.3 |  49.1– 76.7 |  67.1– 67.5 |   0.0 |
 | -8 |  65.1 |  45.6– 75.1 |  64.7– 65.4 |   0.0 |
 

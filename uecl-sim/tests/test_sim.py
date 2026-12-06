@@ -199,3 +199,9 @@ def test_analyze_runs_and_reports_two_losses():
     out = subprocess.run([sys.executable, "analyze.py"], cwd=cwd, capture_output=True,
                          text=True, check=True).stdout
     assert "To tap" in out and "-4" in out
+    assert "| **-4** |" in out                     # highlighted answer row
+    assert "Monte Carlo" in out                    # MC-interval wording
+    assert "## 8. Hvem må Brann frykte?" in out    # threat analysis section
+    assert "estimert for hånd" in out              # hand-estimated Elo caveat
+    assert open(os.path.join(cwd, "report.md"), encoding="utf-8").read() == out, \
+        "report.md is stale: run `python3 analyze.py > report.md`"

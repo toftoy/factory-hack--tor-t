@@ -47,12 +47,18 @@ def wavg(G, mask, key):
 
 
 def wvar(G, mask, key):
-    """Variance of the weighted mean: sum (w_i/sum w)^2 p_i (1-p_i) / n_grid."""
+    """Variance of the weighted mean. Cells sharing (b5, c5) reuse the same N_GRID draws, so they
+    are treated as perfectly correlated: group SD = sum_i (w_i/W) sqrt(p_i(1-p_i)/n); groups
+    are independent, so the variance is the sum of squared group SDs."""
     w = G["w"][mask]
     if w.sum() <= 0:
         return float("nan")
     p = G[key][mask]
-    return float(((w / w.sum()) ** 2 * p * (1 - p)).sum() / N_GRID)
+    sd = (w / w.sum()) * np.sqrt(p * (1 - p) / N_GRID)
+    groups = defaultdict(float)
+    for g5, s_ in zip(zip(G["b5"][mask], G["c5"][mask]), sd):
+        groups[g5] += s_
+    return float(sum(v * v for v in groups.values()))
 
 
 def ensemble(mask_fn, key):
@@ -142,12 +148,16 @@ def main():
     print("Brann taper begge kamper (0 poeng, 7 poeng totalt). Raden for samlet målforskjell -4 "
           "er svaret på eksempelet i spørsmålet.\n")
     print("**95 % Monte Carlo-intervall:** for hver modell er verdien et vektet snitt over "
-          "scorelinjer, `Σ w_i·p_i / Σ w`, der hver rute har binomial varians `p_i(1−p_i)/n` med "
-          f"n = {N_GRID:,}. Varians for modellens snitt: `Σ (w_i/Σw)² · p_i(1−p_i)/n`. Ensemblet er "
-          "snittet over M modeller som antas uavhengige: `Var = (1/M²) · Σ_modeller Var_m`, "
-          f"M = {len(MODELS)}. Intervall = verdi ± 1,96·√Var, avgrenset til [0, 1]. "
-          "Intervallet viser bare **Monte Carlo-støy**, ikke modellusikkerhet; "
-          "spennet min–maks over modellene viser modellusikkerheten.\n")
+          "scorelinjer, `Σ w_i·p_i / W` med `W = Σ w_i` over kategoriens ruter, der hver rute har "
+          f"binomial standardfeil `√(p_i(1−p_i)/n)` med n = {N_GRID:,}. Alle ruter med samme "
+          "(Brann–Braga-score) deler de samme n trekkene (de 25 Gent-scorelinjene gjenbruker "
+          "trekkene), så ruter i samme gruppe g behandles som perfekt korrelerte: "
+          "`SD_g = Σ_{i∈g} (w_i/W)·√(p_i(1−p_i)/n)`. Grupper er uavhengige: "
+          "`Var_modell = Σ_g SD_g²`. Modellene bruker separate trekk og antas uavhengige: "
+          f"`Var_ensemble = (1/M²)·Σ_modeller Var_modell`, M = {len(MODELS)}. "
+          "Intervall = verdi ± 1,96·√Var_ensemble, avgrenset til [0, 1]. "
+          "Dette er en konservativ øvre grense for **Monte Carlo-støy**, ikke modellusikkerhet; "
+          "spennet min–maks over modellene viser den reelle modellusikkerheten.\n")
     print("| Samlet MF | Topp 24 % (ensemble) | Min–maks over modeller | 95 % MC-intervall | Topp 16 % |")
     print("|---|---|---|---|---|")
     for tgd in range(-2, -9, -1):
