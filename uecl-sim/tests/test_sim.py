@@ -188,3 +188,14 @@ def test_sample_honours_fixed(sim, model):
     hg, ag = sim.sample(model, 500, np.random.default_rng(3), fixed={f5: (3, 1), f6: (0, 2)})
     assert (hg[:, f5] == 3).all() and (ag[:, f5] == 1).all()
     assert (hg[:, f6] == 0).all() and (ag[:, f6] == 2).all()
+
+
+# ---------- 8. report ----------
+def test_analyze_runs_and_reports_two_losses():
+    import os
+    import subprocess
+    import sys
+    cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = subprocess.run([sys.executable, "analyze.py"], cwd=cwd, capture_output=True,
+                         text=True, check=True).stdout
+    assert "To tap" in out and "-4" in out
