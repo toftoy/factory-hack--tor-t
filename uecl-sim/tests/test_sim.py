@@ -167,3 +167,24 @@ def test_brann_fixtures(sim):
     assert len(md6) == 1 and sim.FH[md6[0]] == sim.IDX["Gent"]
     # and these are Brann's only two remaining fixtures
     assert int(((sim.FH == b) | (sim.FA == b)).sum()) == 2
+
+
+# ---------- 7. elo-noise and fixed scores ----------
+def test_elo_noise_sampling_matches_blend_means(sim):
+    assert "elo-noise" in sim.MODELS
+    hg, ag = sim.sample("elo-noise", 20000, np.random.default_rng(1))
+    bh, ba = sim.sample("blend", 20000, np.random.default_rng(2))
+    for x in (hg, ag):
+        assert x.shape == (20000, 36) and np.issubdtype(x.dtype, np.integer)
+    assert hg.mean() == pytest.approx(bh.mean(), rel=0.15)
+    assert ag.mean() == pytest.approx(ba.mean(), rel=0.15)
+
+
+@pytest.mark.parametrize("model", ["blend", "blend+draw", "blend+motiv", "elo-noise"])
+def test_sample_honours_fixed(sim, model):
+    b = sim.IDX["Brann"]
+    f5 = int(np.where((sim.FH == b) & (sim.FMD == 5))[0][0])
+    f6 = int(np.where((sim.FA == b) & (sim.FMD == 6))[0][0])
+    hg, ag = sim.sample(model, 500, np.random.default_rng(3), fixed={f5: (3, 1), f6: (0, 2)})
+    assert (hg[:, f5] == 3).all() and (ag[:, f5] == 1).all()
+    assert (hg[:, f6] == 0).all() and (ag[:, f6] == 2).all()

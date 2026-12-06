@@ -49,11 +49,11 @@ for model in MODELS:
 
     # ---- 2) scenario grid: fix Brann's two scorelines, resimulate everything else ----
     lh, la = rates(model, 2.0 if model == "blend+home" else 1.0)
-    hg, ag = sample(model, N_GRID, rng)
     grid = []
     for b5 in range(MAXG + 1):          # Brann goals vs Braga
         for c5 in range(MAXG + 1):      # Braga goals
-            hg[:, F5], ag[:, F5] = b5, c5
+            # re-sample with Brann's MD5 score fixed so the MD6 motivation penalty sees it
+            hg, ag = sample(model, N_GRID, rng, fixed={F5: (b5, c5)})
             p5 = pois(lh[F5], b5) * pois(la[F5], c5)
             for b6 in range(MAXG + 1):  # Brann goals at Gent
                 for c6 in range(MAXG + 1):
@@ -63,8 +63,9 @@ for model in MODELS:
                     rank = 1 + (kk > kk[:, [B]]).sum(1)
                     grid.append([b5, c5, b6, c6, p5 * p6,
                                  float((rank <= 8).mean()), float((rank <= 16).mean()),
-                                 float((rank <= 24).mean())])
+                                 float((rank <= 24).mean()), N_GRID])
     res["grid"] = grid
+    res["n_full"] = N_FULL
     out["models"][model] = res
     print(f"{model:12s} Brann top8 {top8[B]:.3f} top24 {top24[B]:.3f}", flush=True)
 

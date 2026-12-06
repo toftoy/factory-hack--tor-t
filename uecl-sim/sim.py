@@ -8,6 +8,7 @@ Models (goal-rate generators, all Poisson-based):
   blend+draw   - blend with bivariate-Poisson correlation (more draws/low scores)
   blend+motiv  - blend, MD6 rate penalty for teams with nothing to play for after MD5
   blend+home   - blend with doubled home advantage
+  elo-noise    - blend, but every simulation perturbs each team's Elo by Normal(0, ELO_SD)
 """
 import numpy as np
 
@@ -78,6 +79,7 @@ FORM = fit_form()
 K_ELO = elo_k()
 ELO_ARR = np.array([ELO[t] for t in TEAMS], dtype=float)
 ELO_ARR -= ELO_ARR.mean()
+ELO_SD = 75.0  # sd (Elo points) of the per-simulation rating perturbation in "elo-noise"
 
 
 def rates(model, home_mult=1.0):
@@ -99,21 +101,33 @@ def rates(model, home_mult=1.0):
         oh, oa = f_h, f_a
     elif model == "elo":
         oh, oa = e_h, e_a
-    else:  # blends
+    else:  # blends (incl. elo-noise, whose unperturbed rates are the blend)
         oh, oa = 0.5 * f_h + 0.5 * e_h, 0.5 * f_a + 0.5 * e_a
     return np.exp(lh + oh), np.exp(la + oa)
 
 
-def sample(model, N, rng):
+def sample(model, N, rng, fixed=None):
+    """Draw (hg, ag) of shape (N, 36). `fixed` = {fixture_index: (home_goals, away_goals)}
+    is applied to all rows (before the MD6 motivation penalty for "blend+motiv")."""
+    fixed = fixed or {}
     home_mult = 2.0 if model == "blend+home" else 1.0
     lh, la = rates(model, home_mult)
+    if model == "elo-noise":
+        # per-sim Elo noise shifts the Elo half of the blended log-rates: 0.5 * K * (d' - d) / 2
+        noise = rng.normal(0.0, ELO_SD, (N, T))
+        dd = ((noise[:, FH] - noise[:, FA]) / 400) * (0.5 * K_ELO / 2)
+        lh, la = lh * np.exp(dd), la * np.exp(-dd)
     if model == "blend+draw":
         l3 = 0.12  # shared component -> positive goal correlation, more draws
         c = rng.poisson(l3, (N, NF))
         hg = rng.poisson(np.maximum(lh - l3, 0.05), (N, NF)) + c
         ag = rng.poisson(np.maximum(la - l3, 0.05), (N, NF)) + c
+        for f, (x, y) in fixed.items():
+            hg[:, f], ag[:, f] = x, y
         return hg, ag
     hg = rng.poisson(lh, (N, NF)); ag = rng.poisson(la, (N, NF))
+    for f, (x, y) in fixed.items():
+        hg[:, f], ag[:, f] = x, y
     if model == "blend+motiv":
         # after MD5: teams on >=16 pts (top 8 locked) or <=4 pts (dead) play MD6 at -25% attack
         md5 = FMD == 5
@@ -129,6 +143,8 @@ def sample(model, N, rng):
             mh_ = np.where(dead[:, i], 0.75, 1.0); ma_ = np.where(dead[:, j], 0.75, 1.0)
             hg[:, c_] = rng.poisson(lh[c_] * mh_)
             ag[:, c_] = rng.poisson(la[c_] * ma_)
+            if c_ in fixed:
+                hg[:, c_], ag[:, c_] = fixed[c_]
     return hg, ag
 
 
@@ -166,4 +182,4 @@ def positions(k):
     return pos
 
 
-MODELS = ["flat", "form", "elo", "blend", "blend+draw", "blend+motiv", "blend+home"]
+MODELS = ["flat", "form", "elo", "blend", "blend+draw", "blend+motiv", "blend+home", "elo-noise"]
