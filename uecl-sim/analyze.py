@@ -14,6 +14,7 @@ TEAMS = R["teams"]; MODELS = list(R["models"])
 B = TEAMS.index("Brann")
 N_FULL = R["models"][MODELS[0]]["n_full"]
 N_GRID = int(np.array(R["models"][MODELS[0]]["grid"])[0, 8])
+nf = lambda n: f"{n:,}".replace(",", "\u00a0")  # Norwegian thousands separator (non-breaking space)
 Z95 = 1.96
 pct = lambda x: f"{100 * x:5.1f}"
 lab = {1: "S", 0: "U", -1: "T"}
@@ -23,7 +24,7 @@ MODEL_DESC = {
     "elo": "forhåndsstyrke fra omtrentlige Elo-rangeringer (`data.ELO`)",
     "blend": "50/50 log-rate-miks av form og elo",
     "blend+draw": "blend med bivariat Poisson (korrelerte mål, flere uavgjorte/lavscorede kamper)",
-    "blend+motiv": "blend; i runde 6 -25 % angrep for lag uten noe å spille for etter runde 5 (>=16 eller <=4 poeng)",
+    "blend+motiv": "blend; i runde 6 -25 % angrep for lag uten noe å spille for etter runde 5 (heuristikk: <=3 poeng, dvs. høyst 6 sluttpoeng og nesten sikkert ute, eller >=13 poeng, dvs. topp 8 nær sikret)",
     "blend+home": "blend med doblet hjemmefordel",
     "elo-noise": "blend, men hver simulering forstyrrer hvert lags Elo med Normal(0, 75) (modellusikkerhet i styrke)",
 }
@@ -43,7 +44,8 @@ tgd_of = lambda G: G["b5"] - G["c5"] + G["b6"] - G["c6"]
 
 def wavg(G, mask, key):
     w = G["w"][mask]
-    return float((G[key][mask] * w).sum() / w.sum()) if w.sum() > 0 else float("nan")
+    assert w.sum() > 0, "empty mask: no weight in this category"
+    return float((G[key][mask] * w).sum() / w.sum())
 
 
 def wvar(G, mask, key):
@@ -51,8 +53,7 @@ def wvar(G, mask, key):
     are treated as perfectly correlated: group SD = sum_i (w_i/W) sqrt(p_i(1-p_i)/n); groups
     are independent, so the variance is the sum of squared group SDs."""
     w = G["w"][mask]
-    if w.sum() <= 0:
-        return float("nan")
+    assert w.sum() > 0, "empty mask: no weight in this category"
     p = G[key][mask]
     sd = (w / w.sum()) * np.sqrt(p * (1 - p) / N_GRID)
     groups = defaultdict(float)
@@ -97,8 +98,8 @@ def main():
     print("- Kilde: Wikipedia-siden for ligafasen (tabell og resultater).")
     print("- Gjenstående kamper: runde 5 torsdag 10. desember 2026 (Brann–Braga, hjemme) og "
           "runde 6 torsdag 17. desember 2026 (Gent–Brann, borte).")
-    print(f"- Antall simuleringer: {N_FULL:,} av hele ligafasen per modell ({len(MODELS)} modeller), "
-          f"pluss {N_GRID:,} per resultatkombinasjon i Brann-rutenettet (25 × 25 scorelinjer per modell).\n")
+    print(f"- Antall simuleringer: {nf(N_FULL)} av hele ligafasen per modell ({len(MODELS)} modeller), "
+          f"pluss {nf(N_GRID)} per resultatkombinasjon i Brann-rutenettet (5 × 5 × 5 × 5 = 625 resultatkombinasjoner per modell).\n")
 
     print("## 2. Metode\n")
     print("Hver modell trekker mål for de gjenstående kampene fra Poisson-fordelinger og rangerer "
@@ -107,9 +108,16 @@ def main():
         print(f"- `{m}`: {MODEL_DESC.get(m, '')}")
     print("\nRangering ved poenglikhet (UEFA, ligafase): poeng, målforskjell, mål scoret, "
           "bortemål scoret, seiere, borteseiere, motstandernes samlede poeng, motstandernes samlede "
-          "målforskjell, motstandernes samlede mål scoret, deretter (proxy) Elo-rangering.\n")
+          "målforskjell, motstandernes samlede mål scoret, deretter (proxy) Elo-rangering "
+          "(lag med lik Elo-verdi skilles etter lagrekkefølge i koden).\n")
     print("Videre: plassene 1–8 går til åttedelsfinale, 9–24 til sluttspillkamper "
           "(9–16 seedet), 25–36 er ute. «Ensemble» betyr snitt over alle modellene.\n")
+    print("Scenariovektene (sannsynligheten for hver resultatkombinasjon) bruker uavhengige Poisson-rater "
+          "fra `rates()`. De ignorerer derfor den ekstra korrelasjonen i `blend+draw`, spredningen i "
+          "`elo-noise` og MD6-straffen i `blend+motiv`; effekten på hovedtallene er ubetydelig.\n")
+    print("Elo-til-mål-oversettelsen er snittbevarende: for alle modeller unntatt `flat` skaleres "
+          "hjemme- og bortratene slik at snittet over de 36 gjenstående kampene er likt det observerte "
+          "hjemme-/bortesnittet fra de 72 spilte kampene.\n")
     print("**Forbehold:** Elo-rangeringene er estimert for hånd (omtrentlige verdier, ikke hentet "
           "fra en offisiell kilde). Modeller med Elo-andel (`elo`, `blend*`, `elo-noise`) er derfor "
           "bare så gode som disse anslagene; spennet mellom modellene viser noe av denne usikkerheten.\n")
@@ -147,9 +155,9 @@ def main():
     print("\n## 6. To tap — etter samlet målforskjell i de to kampene\n")
     print("Brann taper begge kamper (0 poeng, 7 poeng totalt). Raden for samlet målforskjell -4 "
           "er svaret på eksempelet i spørsmålet.\n")
-    print("**95 % Monte Carlo-intervall:** for hver modell er verdien et vektet snitt over "
+    print("**MC-støy (95 %), Monte Carlo-intervall:** for hver modell er verdien et vektet snitt over "
           "scorelinjer, `Σ w_i·p_i / W` med `W = Σ w_i` over kategoriens ruter, der hver rute har "
-          f"binomial standardfeil `√(p_i(1−p_i)/n)` med n = {N_GRID:,}. Alle ruter med samme "
+          f"binomial standardfeil `√(p_i(1−p_i)/n)` med n = {nf(N_GRID)}. Alle ruter med samme "
           "(Brann–Braga-score) deler de samme n trekkene (de 25 Gent-scorelinjene gjenbruker "
           "trekkene), så ruter i samme gruppe g behandles som perfekt korrelerte: "
           "`SD_g = Σ_{i∈g} (w_i/W)·√(p_i(1−p_i)/n)`. Grupper er uavhengige: "
@@ -157,8 +165,8 @@ def main():
           f"`Var_ensemble = (1/M²)·Σ_modeller Var_modell`, M = {len(MODELS)}. "
           "Intervall = verdi ± 1,96·√Var_ensemble, avgrenset til [0, 1]. "
           "Dette er en konservativ øvre grense for **Monte Carlo-støy**, ikke modellusikkerhet; "
-          "spennet min–maks over modellene viser den reelle modellusikkerheten.\n")
-    print("| Samlet MF | Topp 24 % (ensemble) | Min–maks over modeller | 95 % MC-intervall | Topp 16 % |")
+          "spennet min–maks over modellene viser den reelle modellusikkerheten, og står derfor først.\n")
+    print("| Samlet MF | Topp 24 % (ensemble) | Min–maks over modeller | MC-støy (95 %) | Topp 16 % |")
     print("|---|---|---|---|---|")
     for tgd in range(-2, -9, -1):
         mf = lambda G, tgd=tgd: (G["b5"] < G["c5"]) & (G["b6"] < G["c6"]) & (tgd_of(G) == tgd)
@@ -184,7 +192,7 @@ def main():
         print(f"| {b5}-{c5} | {c6}-{b6} | 7 p, MF -3, {8 + b5 + b6} mål | {pct(mv)} | {pct(lo)}–{pct(hi)} |")
 
     cols = list(range(-6, 7))
-    for num, key, title in ((7, "t24", "topp 24 %"), (None, "t8", "topp 8 % (direkte til åttedelsfinale)")):
+    for num, key, title in ((7, "t24", "topp 24 %"), (None, "t8", "topp 8 %, direkte til åttedelsfinale")):
         head = "## 7. Poeng × målforskjell" if num else "### 7b. Poeng × målforskjell"
         print(f"\n{head} → {title} (ensemble)\n")
         print("Poeng hentet og samlet målforskjell i de to kampene. «—» = umulig kombinasjon.\n")
@@ -197,13 +205,14 @@ def main():
                 for m in MODELS:
                     G = GRIDS[m]
                     mk = (pts_of(G["b5"], G["c5"]) + pts_of(G["b6"], G["c6"]) == p) & (tgd_of(G) == c)
-                    v.append(wavg(G, mk, key))
-                row.append("—" if np.isnan(v).any() else pct(np.mean(v)).strip())
+                    if G["w"][mk].sum() > 0:  # wavg asserts on an empty category
+                        v.append(wavg(G, mk, key))
+                row.append(pct(np.mean(v)).strip() if len(v) == len(MODELS) else "—")
             print(f"| {p} | " + " | ".join(row) + " |")
 
     teams, p24, bp, bgd, n = threat_analysis()
     print("\n## 8. Hvem må Brann frykte? (to tap, samlet MF -4)\n")
-    print(f"Modell `blend`, {n:,} simuleringer (fast seed) av de 34 andre kampene, med Brann–Braga 0–2 "
+    print(f"Modell `blend`, {nf(n)} simuleringer (fast seed) av de 34 andre kampene, med Brann–Braga 0–2 "
           f"og Gent–Brann 2–0. Brann ender da på {bp} poeng og målforskjell {bgd:+d}. "
           f"Sannsynlighet for topp 24 i denne kjøringen: **{pct(p24).strip()} %**.\n")
     print("Tabellen viser lag som ender over Brann i minst 1 % av simuleringene.\n")

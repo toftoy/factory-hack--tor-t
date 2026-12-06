@@ -158,6 +158,21 @@ def test_rates_positive_finite(sim):
             assert np.isfinite(arr).all() and (arr > 0).all(), model
 
 
+def test_rates_mean_preserving(sim):
+    for model in sim.MODELS:
+        if model == "flat":
+            continue
+        lh, la = sim.rates(model)
+        assert lh.mean() == pytest.approx(sim.MU_H, abs=1e-9), model
+        assert la.mean() == pytest.approx(sim.MU_A, abs=1e-9), model
+    # blend+home: doubled home advantage applied after the rescale
+    hmult = 2.0
+    hadv = (np.log(sim.MU_H) - np.log(sim.MU_A)) / 2
+    lh, la = sim.rates("blend", hmult)
+    assert lh.mean() == pytest.approx(sim.MU_H * np.exp(hadv), rel=1e-9)
+    assert la.mean() == pytest.approx(sim.MU_A * np.exp(-hadv), rel=1e-9)
+
+
 # ---------- 6. Brann fixtures ----------
 def test_brann_fixtures(sim):
     b = sim.IDX["Brann"]
@@ -188,6 +203,26 @@ def test_sample_honours_fixed(sim, model):
     hg, ag = sim.sample(model, 500, np.random.default_rng(3), fixed={f5: (3, 1), f6: (0, 2)})
     assert (hg[:, f5] == 3).all() and (ag[:, f5] == 1).all()
     assert (hg[:, f6] == 0).all() and (ag[:, f6] == 2).all()
+
+
+@pytest.mark.parametrize("start_pts, thresh_ok", [(3, "<=3"), (10, ">=13")])
+def test_motiv_penalty_reads_fixed_md5_score(sim, monkeypatch, start_pts, thresh_ok):
+    """Brann MD5 fixed result moves it across the dead threshold; its MD6 goals drop ~25%."""
+    b = sim.IDX["Brann"]
+    f5 = int(np.where((sim.FH == b) & (sim.FMD == 5))[0][0])
+    f6 = int(np.where((sim.FA == b) & (sim.FMD == 6))[0][0])
+    pts = sim.base["pts"].copy(); pts[b] = start_pts
+    monkeypatch.setitem(sim.base, "pts", pts)
+    loss, win = (0, 2), (2, 0)  # (home, away) goals; Brann is home in f5
+    N = 20000
+    res = {}
+    for name, score in (("loss", loss), ("win", win)):
+        _, ag = sim.sample("blend+motiv", N, np.random.default_rng(7), fixed={f5: score})
+        res[name] = ag[:, f6].mean()  # Brann is away in f6
+    if thresh_ok == "<=3":   # loss -> 3 pts (dead), win -> 6 pts (live)
+        assert res["loss"] < 0.9 * res["win"]
+    else:                    # win -> 13 pts (dead), loss -> 10 pts (live)
+        assert res["win"] < 0.9 * res["loss"]
 
 
 # ---------- 8. report ----------

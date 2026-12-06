@@ -6,7 +6,8 @@ Models (goal-rate generators, all Poisson-based):
   elo      - prior strength from approximate Elo ratings (data.ELO)
   blend    - 50/50 log-rate blend of form and elo
   blend+draw   - blend with bivariate-Poisson correlation (more draws/low scores)
-  blend+motiv  - blend, MD6 rate penalty for teams with nothing to play for after MD5
+  blend+motiv  - blend, MD6 -25% attack for teams "with nothing to play for" after MD5; heuristic:
+                 pts5 <= 3 (at most 6 final points, almost surely out) or pts5 >= 13 (top 8 virtually secure)
   blend+home   - blend with doubled home advantage
   elo-noise    - blend, but every simulation perturbs each team's Elo by Normal(0, ELO_SD)
 """
@@ -79,18 +80,24 @@ FORM = fit_form()
 K_ELO = elo_k()
 ELO_ARR = np.array([ELO[t] for t in TEAMS], dtype=float)
 ELO_ARR -= ELO_ARR.mean()
+W_ELO = 0.5   # weight of the Elo half in the blend models (log-rate space)
 ELO_SD = 75.0  # sd (Elo points) of the per-simulation rating perturbation in "elo-noise"
 
 
 def rates(model, home_mult=1.0):
-    """Return (lam_home, lam_away) arrays for the 36 remaining fixtures."""
+    """Return (lam_home, lam_away) arrays for the 36 remaining fixtures.
+
+    For every non-flat model the strength offsets are applied to the flat means and the home
+    (away) rates are then rescaled so their mean over the 36 fixtures is exactly MU_H (MU_A);
+    symmetric log offsets would otherwise inflate mean goals (Jensen). home_mult is applied
+    after this rescale, so blend+home doubles the home advantage relative to those means."""
     mh, ma = np.log(MU_H), np.log(MU_A)
     hadv = (mh - ma) / 2
     mid = (mh + ma) / 2
-    # flat
-    lh = np.full(NF, mid + hadv * home_mult); la = np.full(NF, mid - hadv * home_mult)
+    # flat (unscaled home advantage; home_mult is applied at the end)
+    lh = np.full(NF, mid + hadv); la = np.full(NF, mid - hadv)
     if model == "flat":
-        return np.exp(lh), np.exp(la)
+        return np.exp(lh + hadv * (home_mult - 1)), np.exp(la - hadv * (home_mult - 1))
     # form offsets
     _, _, att, dfn = FORM
     f_h, f_a = att[FH] - dfn[FA], att[FA] - dfn[FH]
@@ -102,8 +109,10 @@ def rates(model, home_mult=1.0):
     elif model == "elo":
         oh, oa = e_h, e_a
     else:  # blends (incl. elo-noise, whose unperturbed rates are the blend)
-        oh, oa = 0.5 * f_h + 0.5 * e_h, 0.5 * f_a + 0.5 * e_a
-    return np.exp(lh + oh), np.exp(la + oa)
+        oh, oa = (1 - W_ELO) * f_h + W_ELO * e_h, (1 - W_ELO) * f_a + W_ELO * e_a
+    rh, ra = np.exp(lh + oh), np.exp(la + oa)
+    rh *= MU_H / rh.mean(); ra *= MU_A / ra.mean()
+    return rh * np.exp(hadv * (home_mult - 1)), ra * np.exp(-hadv * (home_mult - 1))
 
 
 def sample(model, N, rng, fixed=None):
@@ -113,9 +122,9 @@ def sample(model, N, rng, fixed=None):
     home_mult = 2.0 if model == "blend+home" else 1.0
     lh, la = rates(model, home_mult)
     if model == "elo-noise":
-        # per-sim Elo noise shifts the Elo half of the blended log-rates: 0.5 * K * (d' - d) / 2
+        # per-sim Elo noise shifts the Elo half of the blended log-rates: W_ELO * K * (d' - d) / 2
         noise = rng.normal(0.0, ELO_SD, (N, T))
-        dd = ((noise[:, FH] - noise[:, FA]) / 400) * (0.5 * K_ELO / 2)
+        dd = ((noise[:, FH] - noise[:, FA]) / 400) * (W_ELO * K_ELO / 2)
         lh, la = lh * np.exp(dd), la * np.exp(-dd)
     if model == "blend+draw":
         l3 = 0.12  # shared component -> positive goal correlation, more draws
@@ -129,7 +138,8 @@ def sample(model, N, rng, fixed=None):
     for f, (x, y) in fixed.items():
         hg[:, f], ag[:, f] = x, y
     if model == "blend+motiv":
-        # after MD5: teams on >=16 pts (top 8 locked) or <=4 pts (dead) play MD6 at -25% attack
+        # heuristic: after MD5, teams on <=3 pts (<=6 final: almost surely out) or >=13 pts (top 8
+        # virtually secure) play MD6 at -25% attack
         md5 = FMD == 5
         pts5 = np.tile(base["pts"], (N, 1)).astype(np.int64)
         h5, a5 = hg[:, md5], ag[:, md5]
@@ -137,7 +147,7 @@ def sample(model, N, rng, fixed=None):
             pts5[:, i] += np.where(h5[:, c_] > a5[:, c_], 3, np.where(h5[:, c_] == a5[:, c_], 1, 0))
             pts5[:, j] += np.where(a5[:, c_] > h5[:, c_], 3, np.where(h5[:, c_] == a5[:, c_], 1, 0))
         md6 = np.where(FMD == 6)[0]
-        dead = (pts5 >= 16) | (pts5 <= 4)
+        dead = (pts5 <= 3) | (pts5 >= 13)
         for c_ in md6:
             i, j = FH[c_], FA[c_]
             mh_ = np.where(dead[:, i], 0.75, 1.0); ma_ = np.where(dead[:, j], 0.75, 1.0)
